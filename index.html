@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prueba Escaneo de Códigos de Barras</title>
+    <style>
+        * { box-sizing: border-box; font-family: Arial, sans-serif; }
+        body { margin: 15px; background: #f7f7f7; }
+        h1 { text-align: center; color: #2c3e50; font-size: 1.5em; }
+        #scanner-container { text-align: center; margin: 20px 0; position: relative; }
+        #video { width: 100%; max-width: 400px; border: 3px solid #3498db; border-radius: 12px; }
+        form {
+            background: white; padding: 20px; border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1); max-width: 500px; margin: 20px auto;
+        }
+        label { display: block; margin: 10px 0 5px; font-weight: bold; color: #2c3e50; }
+        input {
+            width: 100%; padding: 12px; margin-bottom: 15px;
+            border: 1px solid #ddd; border-radius: 8px; font-size: 1.1em;
+        }
+        input[readonly] { background: #f0f0f0; }
+        button {
+            background: #27ae60; color: white; padding: 12px 20px;
+            border: none; border-radius: 8px; font-size: 1.1em; cursor: pointer; width: 100%;
+        }
+        button:hover { background: #219653; }
+        #startScan { background: #3498db; margin-top: 10px; }
+        #startScan:hover { background: #2980b9; }
+        table {
+            width: 100%; border-collapse: collapse; margin-top: 20px;
+            background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #34495e; color: white; }
+        tr:hover { background: #f8f9fa; }
+        .message { text-align: center; padding: 10px; font-weight: bold; color: #27ae60; }
+        .error { color: #e74c3c; }
+    </style>
+</head>
+<body>
+
+<h1>Prueba Escaneo de Códigos de Barras</h1>
+
+<div id="scanner-container">
+    <video id="video" autoplay playsinline></video>
+    <button id="startScan">Iniciar Escaneo</button>
+</div>
+
+<form id="stockForm">
+    <label for="codigo">Código:</label>
+    <input type="text" id="codigo" readonly placeholder="Escanea un código de barras...">
+
+    <label for="cantidad">Cantidad:</label>
+    <input type="number" id="cantidad" min="1" placeholder="Ej: 25" required>
+
+    <button type="submit">Agregar a la Lista</button>
+</form>
+
+<div id="result"></div>
+
+<table id="tabla">
+    <tr><th>#</th><th>Código</th><th>Cantidad</th><th>Hora</th></tr>
+</table>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+<script>
+    const video = document.getElementById('video');
+    const codigoInput = document.getElementById('codigo');
+    const startScanButton = document.getElementById('startScan');
+    const form = document.getElementById('stockForm');
+    const resultDiv = document.getElementById('result');
+    const tabla = document.getElementById('tabla');
+    let scanning = false;
+    let registros = [];
+
+    // Configuración de QuaggaJS para códigos de barras EAN-13, UPC, etc.
+    const quaggaConfig = {
+        inputStream: {
+            name: "Live",
+            type: "LiveStream",
+            target: video,
+            constraints: {
+                width: 640,
+                height: 480,
+                facingMode: "environment"
+            }
+        },
+        locator: {
+            patchSize: "medium",
+            halfSample: true
+        },
+        numOfWorkers: 2,
+        decoder: {
+            readers: [
+                "ean_reader",    // Para EAN-13, EAN-8
+                "upc_reader",    // Para UPC-A, UPC-E
+                "code_128_reader",
+                "code_39_reader"
+            ]
+        },
+        locate: true
+    };
+
+    // Iniciar escaneo con Quagga
+    startScanButton.addEventListener('click', () => {
+        if (!scanning) {
+            Quagga.init(quaggaConfig, (err) => {
+                if (err) {
+                    resultDiv.innerHTML = `<p class="message error">Error: ${err.message}</p>`;
+                    return;
+                }
+                Quagga.start();
+                scanning = true;
+                startScanButton.textContent = 'Detener Escaneo';
+                resultDiv.innerHTML = '<p class="message">Escaneando... Acerca un código de barras.</p>';
+            });
+        } else {
+            Quagga.stop();
+            scanning = false;
+            startScanButton.textContent = 'Iniciar Escaneo';
+            video.srcObject = null;
+        }
+    });
+
+    // Cuando detecta un código
+    Quagga.onDetected((data) => {
+        const code = data.codeResult.code;
+        if (code && !codigoInput.value) {  // Evita duplicados
+            codigoInput.value = code;
+            resultDiv.innerHTML = `<p class="message">¡Código detectado: <strong>${code}</strong>!</p>`;
+            Quagga.stop();
+            scanning = false;
+            startScanButton.textContent = 'Iniciar Escaneo';
+        }
+    });
+
+    // Agregar a la tabla
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const codigo = codigoInput.value.trim();
+        const cantidad = document.getElementById('cantidad').value;
+
+        if (!codigo || !cantidad) {
+            resultDiv.innerHTML = '<p class="message error">Completa código y cantidad.</p>';
+            return;
+        }
+
+        const ahora = new Date().toLocaleTimeString();
+        registros.push({ codigo, cantidad, hora: ahora });
+        actualizarTabla();
+
+        resultDiv.innerHTML = `<p class="message">Agregado: ${codigo} × ${cantidad}</p>`;
+        form.reset();
+        codigoInput.value = '';
+    });
+
+    function actualizarTabla() {
+        const tbody = tabla.querySelectorAll('tr:not(:first-child)');
+        tbody.forEach(tr => tr.remove());
+
+        registros.forEach((r, i) => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td>${i+1}</td><td>${r.codigo}</td><td>${r.cantidad}</td><td>${r.hora}</td>`;
+            tabla.appendChild(tr);
+        });
+    }
+
+    // Limpiar al cerrar
+    window.addEventListener('beforeunload', () => {
+        if (scanning) Quagga.stop();
+    });
+</script>
+
+</body>
+</html>
