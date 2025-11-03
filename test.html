@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TEST CÁMARA</title>
+    <style>
+        body { font-family: Arial; text-align: center; padding: 20px; background: #f0f0f0; }
+        video { width: 100%; max-width: 400px; border: 5px solid #3498db; border-radius: 15px; margin: 20px 0; }
+        button { padding: 15px 30px; font-size: 1.2em; background: #27ae60; color: white; border: none; border-radius: 10px; cursor: pointer; }
+        button:hover { background: #219653; }
+        .error { color: red; font-weight: bold; margin: 10px; }
+        .ok { color: green; font-weight: bold; }
+        .debug { background: #fff; padding: 15px; border-radius: 10px; margin: 20px auto; max-width: 500px; text-align: left; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+
+<h1>PRUEBA DE CÁMARA</h1>
+<p>Si ves el video, la cámara funciona. Si no, te digo por qué.</p>
+
+<video id="video" autoplay playsinline></video>
+
+<button id="start">ACTIVAR CÁMARA</button>
+
+<div id="status" class="debug">
+    Estado: Esperando...
+</div>
+
+<script>
+    const video = document.getElementById('video');
+    const startBtn = document.getElementById('start');
+    const status = document.getElementById('status');
+
+    // Verificar HTTPS
+    if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+        status.innerHTML = '<p class="error">ERROR: Debes usar HTTPS o localhost. GitHub Pages = HTTPS. Abre el link correcto.</p>';
+        startBtn.disabled = true;
+        return;
+    } else {
+        status.innerHTML = '<p class="ok">HTTPS OK</p>';
+    }
+
+    startBtn.addEventListener('click', async () => {
+        status.innerHTML = '<p>Intentando acceder a la cámara...</p>';
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'environment' }
+            });
+            video.srcObject = stream;
+            status.innerHTML = '<p class="ok">CÁMARA ACTIVADA! Si ves el video, todo funciona.</p>';
+            startBtn.style.display = 'none';
+        } catch (err) {
+            console.error(err);
+            let msg = '';
+            if (err.name === 'NotAllowedError') {
+                msg = 'PERMISO DENEGADO. Ve a Ajustes > Sitios > Cámara > Permitir.';
+            } else if (err.name === 'NotFoundError') {
+                msg = 'NO HAY CÁMARA TRASERA.';
+            } else if (err.name === 'NotSupportedError') {
+                msg = 'HTTPS REQUERIDO. Usa GitHub Pages.';
+            } else {
+                msg = `ERROR: ${err.name} - ${err.message}`;
+            }
+            status.innerHTML = `<p class="error">${msg}</p><p>Prueba en otro navegador o reinicia el celular.</p>`;
+        }
+    });
+</script>
+
+</body>
+</html>
