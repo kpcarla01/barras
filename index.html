@@ -10,6 +10,7 @@
         h1 { text-align: center; color: #2c3e50; font-size: 1.5em; }
         #scanner-container { text-align: center; margin: 20px 0; position: relative; }
         #video { width: 100%; max-width: 400px; border: 3px solid #3498db; border-radius: 12px; }
+        #debug { font-size: 0.9em; color: #666; margin: 5px 0; }
         form {
             background: white; padding: 20px; border-radius: 12px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.1); max-width: 500px; margin: 20px auto;
@@ -22,11 +23,12 @@
         input[readonly] { background: #f0f0f0; }
         button {
             background: #27ae60; color: white; padding: 12px 20px;
-            border: none; border-radius: 8px; font-size: 1.1em; cursor: pointer; width: 100%;
+            border: none; border-radius: 8px; font-size: 1.1em; cursor: pointer; width: 100%; margin-bottom: 10px;
         }
         button:hover { background: #219653; }
-        #startScan { background: #3498db; margin-top: 10px; }
+        #startScan { background: #3498db; }
         #startScan:hover { background: #2980b9; }
+        #restartScan { background: #f39c12; font-size: 0.9em; }
         table {
             width: 100%; border-collapse: collapse; margin-top: 20px;
             background: white; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.1);
@@ -36,20 +38,25 @@
         tr:hover { background: #f8f9fa; }
         .message { text-align: center; padding: 10px; font-weight: bold; color: #27ae60; }
         .error { color: #e74c3c; }
+        .tip { background: #e8f5e8; padding: 10px; border-radius: 8px; margin: 10px 0; font-size: 0.9em; }
     </style>
 </head>
 <body>
 
 <h1>Prueba Escaneo de Códigos de Barras</h1>
 
+<div class="tip">💡 <strong>Consejo:</strong> Usa HTTPS (GitHub Pages). Apunta a 20-30 cm, buena luz. Si falla, escribe el código manualmente.</div>
+
 <div id="scanner-container">
-    <video id="video" autoplay playsinline></video>
+    <video id="video" autoplay playsinline muted></video>
+    <div id="debug">Estado: Listo para escanear</div>
     <button id="startScan">Iniciar Escaneo</button>
+    <button id="restartScan" style="display: none;">Reiniciar Escáner</button>
 </div>
 
 <form id="stockForm">
     <label for="codigo">Código:</label>
-    <input type="text" id="codigo" readonly placeholder="Escanea un código de barras...">
+    <input type="text" id="codigo" readonly placeholder="Se llenará al escanear...">
 
     <label for="cantidad">Cantidad:</label>
     <input type="number" id="cantidad" min="1" placeholder="Ej: 25" required>
@@ -63,79 +70,152 @@
     <tr><th>#</th><th>Código</th><th>Cantidad</th><th>Hora</th></tr>
 </table>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+<!-- Quagga2 CDN (versión moderna y estable) -->
+<script src="https://unpkg.com/@ericblade/quagga2@1.8.4/build/quagga2.min.js"></script>
 <script>
     const video = document.getElementById('video');
     const codigoInput = document.getElementById('codigo');
     const startScanButton = document.getElementById('startScan');
+    const restartScanButton = document.getElementById('restartScan');
     const form = document.getElementById('stockForm');
     const resultDiv = document.getElementById('result');
+    const debugDiv = document.getElementById('debug');
     const tabla = document.getElementById('tabla');
     let scanning = false;
+    let quagga = null;
     let registros = [];
 
-    // Configuración de QuaggaJS para códigos de barras EAN-13, UPC, etc.
+    // Configuración mejorada para Quagga2 (mejor soporte móvil)
     const quaggaConfig = {
         inputStream: {
             name: "Live",
             type: "LiveStream",
             target: video,
             constraints: {
-                width: 640,
-                height: 480,
-                facingMode: "environment"
-            }
+                width: { ideal: 640 },
+                height: { ideal: 480 },
+                facingMode: { ideal: "environment" },  // Cámara trasera
+                focusMode: "continuous"
+            },
+            area: { top: "0%", right: "0%", left: "0%", bottom: "0%" }  // Área completa
         },
         locator: {
             patchSize: "medium",
-            halfSample: true
+            halfSample: true,
+            showCanvas: false  // Oculta canvas para mejor perf
         },
-        numOfWorkers: 2,
+        numOfWorkers: navigator.hardwareConcurrency || 1,  // Usa cores disponibles
         decoder: {
             readers: [
-                "ean_reader",    // Para EAN-13, EAN-8
-                "upc_reader",    // Para UPC-A, UPC-E
+                "ean_reader",
+                "upc_reader",
                 "code_128_reader",
-                "code_39_reader"
-            ]
+                "code_39_reader",
+                "i2of5_reader"
+            ],
+            multiple: false
         },
-        locate: true
+        locate: true,
+        frequency: 10  // Escanea cada 100ms
     };
 
-    // Iniciar escaneo con Quagga
-    startScanButton.addEventListener('click', () => {
-        if (!scanning) {
-            Quagga.init(quaggaConfig, (err) => {
-                if (err) {
-                    resultDiv.innerHTML = `<p class="message error">Error: ${err.message}</p>`;
-                    return;
-                }
-                Quagga.start();
-                scanning = true;
-                startScanButton.textContent = 'Detener Escaneo';
-                resultDiv.innerHTML = '<p class="message">Escaneando... Acerca un código de barras.</p>';
-            });
-        } else {
+    // Función para inicializar Quagga
+    function initQuagga() {
+        return Quagga.init(quaggaConfig, (err) => {
+            if (err) {
+                console.error('Error init Quagga:', err);
+                debugDiv.textContent = `Error init: ${err.name || err}`;
+                resultDiv.innerHTML = `<p class="message error">Error al inicializar: ${err.message || err}. Intenta reiniciar.</p>`;
+                showRestartButton();
+                return Promise.reject(err);
+            }
+            console.log('Quagga inicializado OK');
+            debugDiv.textContent = 'Inicializado. Presiona "Iniciar Escaneo".';
+            return Promise.resolve();
+        });
+    }
+
+    // Iniciar escaneo
+    async function startScanning() {
+        try {
+            debugDiv.textContent = 'Solicitando permiso de cámara...';
+            await initQuagga();
+            Quagga.start();
+            scanning = true;
+            startScanButton.textContent = 'Detener Escaneo';
+            restartScanButton.style.display = 'none';
+            debugDiv.textContent = 'Escaneando... (apunta al código)';
+            resultDiv.innerHTML = '<p class="message">Escaneando... Acerca un código de barras (20-30 cm).</p>';
+        } catch (err) {
+            console.error('Error start:', err);
+            debugDiv.textContent = `Error start: ${err}`;
+            resultDiv.innerHTML = `<p class="message error">No se pudo iniciar: ${err}. ¿HTTPS? ¿Permiso dado?</p>`;
+            showRestartButton();
+        }
+    }
+
+    // Detener
+    function stopScanning() {
+        if (Quagga) {
             Quagga.stop();
-            scanning = false;
-            startScanButton.textContent = 'Iniciar Escaneo';
+        }
+        scanning = false;
+        startScanButton.textContent = 'Iniciar Escaneo';
+        debugDiv.textContent = 'Detenido.';
+        if (video.srcObject) {
+            video.srcObject.getTracks().forEach(track => track.stop());
             video.srcObject = null;
         }
-    });
+    }
 
-    // Cuando detecta un código
+    // Mostrar botón reinicio
+    function showRestartButton() {
+        restartScanButton.style.display = 'block';
+    }
+
+    // Evento detección
     Quagga.onDetected((data) => {
         const code = data.codeResult.code;
-        if (code && !codigoInput.value) {  // Evita duplicados
+        if (code && !codigoInput.value) {
             codigoInput.value = code;
             resultDiv.innerHTML = `<p class="message">¡Código detectado: <strong>${code}</strong>!</p>`;
-            Quagga.stop();
-            scanning = false;
-            startScanButton.textContent = 'Iniciar Escaneo';
+            stopScanning();
+            debugDiv.textContent = 'Código detectado. Ingresa cantidad.';
         }
     });
 
-    // Agregar a la tabla
+    // Evento error de Quagga
+    Quagga.onProcessed((result) => {
+        const drawingCtx = Quagga.canvas.ctx.overlay;
+        const drawingCanvas = Quagga.canvas.dom.overlay;
+        if (result) {
+            if (result.boxes) {
+                drawingCtx.clearRect(0, 0, parseInt(drawingCanvas.getAttribute("width")), parseInt(drawingCanvas.getAttribute("height")));
+                result.boxes.filter((box) => box !== result.box).forEach((box) => {
+                    Quagga.ImageDebug.drawPath(box, { x: 0, y: 1 }, drawingCtx, { color: "green", lineWidth: 2 });
+                });
+            }
+            if (result.codeResult && result.codeResult.code) {
+                Quagga.ImageDebug.drawPath(result.line, { x: 'x', y: 'y' }, drawingCtx, { color: 'red', lineWidth: 3 });
+            }
+        }
+    });
+
+    // Botones
+    startScanButton.addEventListener('click', () => {
+        if (!scanning) {
+            startScanning();
+        } else {
+            stopScanning();
+        }
+    });
+
+    restartScanButton.addEventListener('click', () => {
+        stopScanning();
+        setTimeout(() => startScanning(), 500);  // Pequeño delay para reinicio
+    });
+
+    // Formulario
     form.addEventListener('submit', (e) => {
         e.preventDefault();
         const codigo = codigoInput.value.trim();
@@ -153,11 +233,12 @@
         resultDiv.innerHTML = `<p class="message">Agregado: ${codigo} × ${cantidad}</p>`;
         form.reset();
         codigoInput.value = '';
+        debugDiv.textContent = 'Registro agregado. Escanea otro.';
     });
 
     function actualizarTabla() {
-        const tbody = tabla.querySelectorAll('tr:not(:first-child)');
-        tbody.forEach(tr => tr.remove());
+        const rows = tabla.querySelectorAll('tr:not(:first-child)');
+        rows.forEach(row => row.remove());
 
         registros.forEach((r, i) => {
             const tr = document.createElement('tr');
@@ -166,10 +247,13 @@
         });
     }
 
-    // Limpiar al cerrar
-    window.addEventListener('beforeunload', () => {
-        if (scanning) Quagga.stop();
-    });
+    // Cleanup
+    window.addEventListener('beforeunload', stopScanning);
+
+    // Debug: Verificar HTTPS
+    if (location.protocol !== 'https:') {
+        resultDiv.innerHTML = '<p class="message error">¡ADVERTENCIA! Usa HTTPS (GitHub Pages). La cámara no funciona en HTTP.</p>';
+    }
 </script>
 
 </body>
